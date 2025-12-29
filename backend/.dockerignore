@@ -1,0 +1,9 @@
+target/
+!target/*.jar
+!target/lib/*
+.mvn/wrapper/maven-wrapper.jar
+.git
+.gitignore
+README.md
+Dockerfile
+.dockerignore
