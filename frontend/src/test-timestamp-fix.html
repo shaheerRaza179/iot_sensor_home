@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Timestamp Fix Test</title>
+    <style>
+        body { font-family: Arial, sans-serif; padding: 20px; }
+        .alert { border: 1px solid #ccc; padding: 10px; margin: 10px 0; border-radius: 5px; }
+        .timestamp { color: #666; font-size: 0.9em; }
+    </style>
+</head>
+<body>
+    <h1>Alert Timestamp Fix Test</h1>
+    <p>This test demonstrates the real-time timestamp update functionality.</p>
+    
+    <div id="alerts-container"></div>
+    
+    <script>
+        // Simulate the formatTime function from our React component
+        function formatTime(date, currentTime) {
+            const now = currentTime || new Date();
+            const diff = now.getTime() - date.getTime();
+            const minutes = Math.floor(diff / 60000);
+            
+            if (minutes < 1) return 'Just now';
+            if (minutes < 60) return `${minutes}m ago`;
+            const hours = Math.floor(minutes / 60);
+            if (hours < 24) return `${hours}h ago`;
+            const days = Math.floor(hours / 24);
+            if (days < 7) return `${days}d ago`;
+            return date.toLocaleDateString();
+        }
+
+        // Create test alerts with different timestamps
+        const testAlerts = [
+            { id: 1, message: 'Smoke detected in Living Room', timestamp: new Date(Date.now() - 30000) }, // 30 seconds ago
+            { id: 2, message: 'Temperature too high in Kitchen', timestamp: new Date(Date.now() - 300000) }, // 5 minutes ago
+            { id: 3, message: 'Gas leakage detected', timestamp: new Date(Date.now() - 3600000) }, // 1 hour ago
+            { id: 4, message: 'Motion detected in away mode', timestamp: new Date(Date.now() - 18000000) }, // 5 hours ago
+        ];
+
+        function renderAlerts() {
+            const container = document.getElementById('alerts-container');
+            const currentTime = new Date();
+            
+            container.innerHTML = testAlerts.map(alert => `
+                <div class="alert">
+                    <strong>${alert.message}</strong><br>
+                    <span class="timestamp">Created: ${alert.timestamp.toLocaleString()}</span><br>
+                    <span class="timestamp">Relative: ${formatTime(alert.timestamp, currentTime)}</span>
+                </div>
+            `).join('');
+            
+            document.getElementById('current-time').textContent = currentTime.toLocaleString();
+        }
+
+        // Initial render
+        renderAlerts();
+        
+        // Update every 10 seconds for demonstration (in real app it's every minute)
+        setInterval(renderAlerts, 10000);
+    </script>
+    
+    <p>Current time: <span id="current-time"></span></p>
+    <p><em>Timestamps update every 10 seconds to demonstrate the fix.</em></p>
+</body>
+</html>
