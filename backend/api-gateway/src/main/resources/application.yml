@@ -1,0 +1,25 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: api-gateway
+
+services:
+  sensor-readings:
+    url: ${SENSOR_READINGS_SERVICE_URL:http://localhost:8081}
+  sensor-alerts:
+    url: ${SENSOR_ALERTS_SERVICE_URL:http://localhost:8082}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    com.iot.home: ${LOGGING_LEVEL_IOT_SENSOR_HOME:DEBUG}

@@ -1,0 +1,337 @@
+services:
+  # Zookeeper for Kafka
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    hostname: zookeeper
+    container_name: iot-zookeeper
+    ports:
+      - "2181:2181"
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    healthcheck:
+      test: ["CMD", "cub", "zk-ready", "localhost:2181", "40"]
+      interval: 10s
+      timeout: 10s
+      retries: 999999
+      start_period: 30s
+    volumes:
+      - zookeeper-data:/var/lib/zookeeper/data
+      - zookeeper-logs:/var/lib/zookeeper/log
+    networks:
+      - iot-network
+    restart: unless-stopped
+
+  # Kafka Message Broker
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    hostname: kafka
+    container_name: iot-kafka
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    ports:
+      - "9092:9092"
+      - "9101:9101"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: 'zookeeper:2181'
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_JMX_PORT: 9101
+      KAFKA_JMX_HOSTNAME: localhost
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'true'
+    healthcheck:
+      test: ["CMD", "cub", "kafka-ready", "-b", "localhost:9092", "1", "40"]
+      interval: 10s
+      timeout: 10s
+      retries: 999999
+      start_period: 60s
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    networks:
+      - iot-network
+    restart: unless-stopped
+
+  # Kafka Topic Initialization
+  kafka-init:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: iot-kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    command: |
+      bash -c "
+      echo 'Creating Kafka topics...'
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 --partitions 3 --replication-factor 1 --topic iot-sensor-readings
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 --partitions 3 --replication-factor 1 --topic iot-sensor-alerts
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 --partitions 1 --replication-factor 1 --topic iot-sensor-dlq
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 --partitions 1 --replication-factor 1 --topic iot-home-mode-changes
+      echo 'Topics created successfully!'
+      kafka-topics --list --bootstrap-server kafka:29092
+      "
+    networks:
+      - iot-network
+
+  # PostgreSQL Database for Readings
+  postgres-readings:
+    image: postgres:15.5
+    container_name: iot-postgres-readings
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: sensor_readings
+      POSTGRES_USER: iot_user
+      POSTGRES_PASSWORD: iot_password
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
+    volumes:
+      - ./backend/init-scripts/readings-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U iot_user -d sensor_readings -h localhost"]
+      interval: 10s
+      timeout: 10s
+      retries: 999999
+      start_period: 30s
+    networks:
+      - iot-network
+    restart: unless-stopped
+
+  # PostgreSQL Database for Alerts
+  postgres-alerts:
+    image: postgres:15.5
+    container_name: iot-postgres-alerts
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_DB: sensor_alerts
+      POSTGRES_USER: iot_user
+      POSTGRES_PASSWORD: iot_password
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
+    volumes:
+      - ./backend/init-scripts/alerts-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U iot_user -d sensor_alerts -h localhost"]
+      interval: 10s
+      timeout: 10s
+      retries: 999999
+      start_period: 30s
+    networks:
+      - iot-network
+    restart: unless-stopped
+
+  # PostgreSQL Database for DLQ
+  postgres-dlq:
+    image: postgres:15.5
+    container_name: iot-postgres-dlq
+    ports:
+      - "5434:5432"
+    environment:
+      POSTGRES_DB: dlq_alerts
+      POSTGRES_USER: iot_user
+      POSTGRES_PASSWORD: iot_password
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
+    volumes:
+      - ./backend/init-scripts/dlq-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U iot_user -d dlq_alerts -h localhost"]
+      interval: 10s
+      timeout: 10s
+      retries: 999999
+      start_period: 30s
+    networks:
+      - iot-network
+    restart: unless-stopped
+  # Sensor Readings Microservice
+  sensor-readings-service:
+    build:
+      context: ./backend/sensor-readings-service
+      dockerfile: Dockerfile
+    container_name: iot-sensor-readings-service
+    ports:
+      - "8081:8081"
+    depends_on:
+      postgres-readings:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-readings:5432/sensor_readings
+      SPRING_DATASOURCE_USERNAME: iot_user
+      SPRING_DATASOURCE_PASSWORD: iot_password
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      SPRING_JPA_HIBERNATE_DDL_AUTO: validate
+      SPRING_JPA_SHOW_SQL: false
+      SPRING_JPA_DATABASE_PLATFORM: org.hibernate.dialect.PostgreSQLDialect
+      JAVA_OPTS: "-Xmx512m -Xms256m -Duser.timezone=Asia/Karachi"
+      TZ: Asia/Karachi
+      LOGGING_LEVEL_IOT_SENSOR_HOME: INFO
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 8081 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 999999
+      start_period: 60s
+    networks:
+      - iot-network
+    restart: unless-stopped
+
+  # Sensor Alerts Microservice
+  sensor-alerts-service:
+    build:
+      context: ./backend/sensor-alerts-service
+      dockerfile: Dockerfile
+    container_name: iot-sensor-alerts-service
+    ports:
+      - "8082:8082"
+    depends_on:
+      postgres-alerts:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-alerts:5432/sensor_alerts
+      SPRING_DATASOURCE_USERNAME: iot_user
+      SPRING_DATASOURCE_PASSWORD: iot_password
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      SPRING_JPA_HIBERNATE_DDL_AUTO: validate
+      SPRING_JPA_SHOW_SQL: false
+      SPRING_JPA_DATABASE_PLATFORM: org.hibernate.dialect.PostgreSQLDialect
+      JAVA_OPTS: "-Xmx512m -Xms256m -Duser.timezone=Asia/Karachi"
+      TZ: Asia/Karachi
+      LOGGING_LEVEL_IOT_SENSOR_HOME: INFO
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 8082 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 999999
+      start_period: 60s
+    networks:
+      - iot-network
+    restart: unless-stopped
+
+  # DLQ Service
+  dlq-service:
+    build:
+      context: ./backend/dlq-service
+      dockerfile: Dockerfile
+    container_name: iot-dlq-service
+    ports:
+      - "8083:8083"
+    depends_on:
+      postgres-dlq:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-dlq:5432/dlq_alerts
+      SPRING_DATASOURCE_USERNAME: iot_user
+      SPRING_DATASOURCE_PASSWORD: iot_password
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      SPRING_JPA_HIBERNATE_DDL_AUTO: validate
+      SPRING_JPA_SHOW_SQL: false
+      JAVA_OPTS: "-Xmx256m -Xms128m"
+      LOGGING_LEVEL_IOT_SENSOR_HOME: INFO
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 8083 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 999999
+      start_period: 60s
+    networks:
+      - iot-network
+    restart: unless-stopped
+
+  # API Gateway
+  api-gateway:
+    build:
+      context: ./backend/api-gateway
+      dockerfile: Dockerfile
+    container_name: iot-api-gateway
+    ports:
+      - "8080:8080"
+    depends_on:
+      sensor-readings-service:
+        condition: service_healthy
+      sensor-alerts-service:
+        condition: service_healthy
+      dlq-service:
+        condition: service_healthy
+    environment:
+      SENSOR_READINGS_SERVICE_URL: http://sensor-readings-service:8081
+      SENSOR_ALERTS_SERVICE_URL: http://sensor-alerts-service:8082
+      JAVA_OPTS: "-Xmx256m -Xms128m"
+      LOGGING_LEVEL_IOT_SENSOR_HOME: INFO
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 8080 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 999999
+      start_period: 60s
+    networks:
+      - iot-network
+    restart: unless-stopped
+
+  # Sensor Simulator
+  sensor-simulator:
+    build:
+      context: ./backend/sensor-simulator
+      dockerfile: Dockerfile
+    container_name: iot-sensor-simulator
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      JAVA_OPTS: "-Xmx256m -Xms128m -Duser.timezone=Asia/Karachi"
+      TZ: Asia/Karachi
+      LOGGING_LEVEL_IOT_SENSOR_HOME: INFO
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'java.*sensor-simulator' > /dev/null || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 999999
+      start_period: 60s
+    networks:
+      - iot-network
+    restart: unless-stopped
+
+  # React Frontend
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: iot-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    environment:
+      - NODE_ENV=production
+    healthcheck:
+      test: ["CMD-SHELL", "wget --quiet --tries=1 --spider http://localhost/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 999999
+      start_period: 60s
+    networks:
+      - iot-network
+    restart: unless-stopped
+
+# Volumes
+volumes:
+  zookeeper-data:
+    driver: local
+  zookeeper-logs:
+    driver: local
+  kafka-data:
+    driver: local
+
+# Networks
+networks:
+  iot-network:
+    driver: bridge

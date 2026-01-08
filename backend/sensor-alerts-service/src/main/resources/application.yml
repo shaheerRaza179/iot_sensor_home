@@ -1,0 +1,75 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: sensor-alerts-service
+  
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5433/sensor_alerts}
+    username: ${SPRING_DATASOURCE_USERNAME:iot_user}
+    password: ${SPRING_DATASOURCE_PASSWORD:iot_password}
+    driver-class-name: org.postgresql.Driver
+  
+  jpa:
+    hibernate:
+      ddl-auto: ${SPRING_JPA_HIBERNATE_DDL_AUTO:validate}
+    show-sql: ${SPRING_JPA_SHOW_SQL:false}
+    database-platform: ${SPRING_JPA_DATABASE_PLATFORM:org.hibernate.dialect.PostgreSQLDialect}
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: Asia/Karachi
+  
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    streams:
+      application-id: sensor-alerts-streams
+      properties:
+        default.key.serde: org.apache.kafka.common.serialization.Serdes$StringSerde
+        default.value.serde: org.apache.kafka.common.serialization.Serdes$StringSerde
+        commit.interval.ms: 1000
+        spring.json.trusted.packages: "*"
+        spring.json.use.type.headers: false
+    consumer:
+      group-id: sensor-alerts-group
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        spring.json.trusted.packages: "*"
+        spring.json.use.type.headers: false
+        spring.json.value.default.type: com.iot.home.alerts.dto.AlertEvent
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      properties:
+        spring.json.add.type.headers: false
+
+anomaly:
+  thresholds:
+    temperature-high: 28.0
+    temperature-warning: 26.0
+    humidity-high: 75.0
+    humidity-warning: 65.0
+    gas-critical: 250.0
+    gas-warning: 150.0
+    power-critical: 1000.0
+    power-warning: 800.0
+  detection:
+    window-seconds: 0
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    com.iot.home: ${LOGGING_LEVEL_IOT_SENSOR_HOME:DEBUG}
+    org.apache.kafka.streams: INFO
+    org.springframework.kafka: INFO

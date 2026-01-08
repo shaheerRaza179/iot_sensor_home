@@ -1,0 +1,20 @@
+spring:
+  application:
+    name: sensor-simulator
+  
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      properties:
+        spring.json.add.type.headers: false
+
+simulator:
+  interval-ms: 2000
+  anomaly-probability: 0.40
+  away-mode-motion-probability: 0.85
+
+logging:
+  level:
+    com.iot.home: ${LOGGING_LEVEL_IOT_SENSOR_HOME:INFO}
